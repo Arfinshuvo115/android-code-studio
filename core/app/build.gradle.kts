@@ -98,7 +98,9 @@ android {
 
   buildTypes {
     debug {
-      signingConfig = signingConfigs.getByName("custom")
+      // Debug builds use the standard Android debug keystore.
+      // Keep CI debug builds independent from release signing secrets.
+      signingConfig = null
     }
 
     release {
