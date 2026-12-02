@@ -22,6 +22,9 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.Fragment
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.button.MaterialButton
@@ -35,6 +38,8 @@ import android.content.SharedPreferences
 import com.tom.rv2ide.R
 import com.tom.rv2ide.adapters.FileModificationAdapter
 import com.tom.rv2ide.artificial.agents.AIAgentManager
+import com.tom.rv2ide.artificial.voice.GeminiVoiceController
+import com.tom.rv2ide.artificial.voice.VoiceCommandRouter
 import com.tom.rv2ide.managers.CodeCompletionManager
 import com.tom.rv2ide.handlers.AIRequestHandler
 import com.tom.rv2ide.utils.ProjectHelper.getProjectRoot
@@ -53,7 +58,16 @@ class ChatFragment : Fragment() {
     private lateinit var aiAgent: AIAgentManager
     private lateinit var promptInput: TextInputEditText
     private lateinit var executeBtn: MaterialButton
+    private lateinit var voiceBtn: MaterialButton
     private lateinit var clearBtn: MaterialButton
+    private var voiceController: GeminiVoiceController? = null
+    private var speakNextResponse = false
+
+    private val microphonePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startVoiceCapture()
+            else showSnackbar("Voice commands need microphone permission.")
+        }
     private lateinit var statusText: MaterialTextView
     private lateinit var summaryText: MaterialTextView
     private lateinit var progressIndicator: CircularProgressIndicator
@@ -132,6 +146,7 @@ class ChatFragment : Fragment() {
     private fun initializeViews(view: View) {
         promptInput = view.findViewById(R.id.anyText)
         executeBtn = view.findViewById(R.id.executeBtn)
+        voiceBtn = view.findViewById(R.id.voiceBtn)
         clearBtn = view.findViewById(R.id.clearBtn)
         statusText = view.findViewById(R.id.statusText)
         summaryText = view.findViewById(R.id.summaryText)
@@ -160,6 +175,24 @@ class ChatFragment : Fragment() {
             aiAgent
         )
         
+        voiceController = GeminiVoiceController(
+            requireContext(),
+            onTranscript = { transcript ->
+                val routed = VoiceCommandRouter.route(transcript)
+                promptInput.setText(transcript)
+                speakNextResponse = true
+                statusText.text = "Assigned to ${routed.specialist}"
+                codeCompletionManager.clearSuggestion()
+                aiRequestHandler.execute(routed.prompt)
+            },
+            onStatus = { message -> statusText.text = message },
+            onError = { message ->
+                speakNextResponse = false
+                statusText.text = message
+                showSnackbar(message)
+            }
+        )
+
         aiRequestHandler = AIRequestHandler(
             lifecycleScope,
             aiAgent,
@@ -175,11 +208,29 @@ class ChatFragment : Fragment() {
             },
             onTypeText = { text, delay -> typeText(text, delay) },
             getCurrentFile = { getCurrentFile() },
-            refreshEditor = { refreshCurrentEditor() }
+            refreshEditor = { refreshCurrentEditor() },
+            onAssistantResponse = { response ->
+                if (speakNextResponse) {
+                    speakNextResponse = false
+                    lifecycleScope.launch { voiceController?.speak(response) }
+                }
+            }
         )
     }
 
     private fun setupListeners() {
+        voiceBtn.setOnClickListener {
+            if (ContextCompat.checkSelfPermission(
+                    requireContext(),
+                    android.Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            ) {
+                startVoiceCapture()
+            } else {
+                microphonePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+        }
+
         executeBtn.setOnClickListener {
             val userRequest = promptInput.text.toString()
             
@@ -197,6 +248,10 @@ class ChatFragment : Fragment() {
         }
     }
     
+    private fun startVoiceCapture() {
+        voiceController?.startListening("bn-BD")
+    }
+
     private fun registerPreferenceListener() {
         val prefs = requireContext().getSharedPreferences("ai_preferences", android.content.Context.MODE_PRIVATE)
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
@@ -495,6 +550,8 @@ class ChatFragment : Fragment() {
         fileMonitorJob?.cancel()
         completionStateMonitorJob?.cancel()
         aiRequestHandler.cancel()
+        voiceController?.release()
+        voiceController = null
         unregisterPreferenceListener()
         super.onDestroyView()
     }
