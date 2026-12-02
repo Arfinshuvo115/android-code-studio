@@ -9,9 +9,9 @@ import kotlinx.coroutines.CompletableDeferred
  */
 class VoiceAgentOrchestrator(
     private val aiAgent: AIAgentManager,
-    private val onProgress: (String) -> Unit,
-    private val onFileModifying: (String, String) -> Unit,
-    private val onFileModified: (String, String, Boolean) -> Unit
+    private val reportProgress: (String) -> Unit,
+    private val reportFileModifying: (String, String) -> Unit,
+    private val reportFileModified: (String, String, Boolean) -> Unit
 ) {
     suspend fun execute(command: String, specialist: String): String {
         val plan = runStage(
@@ -80,11 +80,11 @@ $review
                 }
 
                 override fun onFileModifying(filePath: String, fileName: String) {
-                    onFileModifying(filePath, fileName)
+                    reportFileModifying(filePath, fileName)
                 }
 
                 override fun onFileModified(filePath: String, fileName: String, success: Boolean) {
-                    onFileModified(filePath, fileName, success)
+                    reportFileModified(filePath, fileName, success)
                 }
 
                 override fun onSuccess(
