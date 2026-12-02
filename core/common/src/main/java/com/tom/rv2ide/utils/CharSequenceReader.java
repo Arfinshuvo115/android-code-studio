@@ -221,8 +221,12 @@ public class CharSequenceReader extends Reader implements Serializable {
       return count;
     }
     if (charSequence instanceof StringBuilder) {
+      // StringBuilder#getChars is only available from API 37 on Android.
+      // Use CharSequence#charAt to retain compatibility with minSdk 26.
       final int count = Math.min(length, end() - idx);
-      ((StringBuilder) charSequence).getChars(idx, idx + count, array, offset);
+      for (int i = 0; i < count; i++) {
+        array[offset + i] = charSequence.charAt(idx + i);
+      }
       idx += count;
       return count;
     }
