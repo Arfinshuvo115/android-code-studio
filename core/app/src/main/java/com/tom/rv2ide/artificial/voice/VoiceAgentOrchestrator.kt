@@ -26,7 +26,7 @@ $command
             """.trimIndent()
         )
 
-        onProgress("Planner Agent completed. Handing off to $specialist…")
+        reportProgress("Planner Agent completed. Handing off to $specialist…")
         val implementation = runStage(
             specialist,
             """
@@ -42,7 +42,7 @@ You may modify files only when required. Do not claim a build or test passed unl
             """.trimIndent()
         )
 
-        onProgress("Implementation pass completed. Reviewer Agent is checking the result…")
+        reportProgress("Implementation pass completed. Reviewer Agent is checking the result…")
         val review = runStage(
             "Reviewer Agent",
             """
@@ -72,11 +72,11 @@ $review
 
     private suspend fun runStage(role: String, prompt: String): String {
         val result = CompletableDeferred<String>()
-        onProgress("$role is working…")
+        reportProgress("$role is working…")
         try {
             aiAgent.executeRequest(prompt, object : AIAgentManager.AIAgentCallback {
                 override fun onProcessing(message: String) {
-                    onProgress("$role: $message")
+                    reportProgress("$role: $message")
                 }
 
                 override fun onFileModifying(filePath: String, fileName: String) {
@@ -107,7 +107,7 @@ $review
                 }
 
                 override fun onRetry(attemptNumber: Int, message: String) {
-                    onProgress("$role retry $attemptNumber: $message")
+                    reportProgress("$role retry $attemptNumber: $message")
                 }
             })
         } catch (error: Exception) {
