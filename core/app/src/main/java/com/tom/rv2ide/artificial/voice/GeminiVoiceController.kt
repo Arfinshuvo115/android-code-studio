@@ -113,9 +113,9 @@ class GeminiVoiceController(
                             put("annotations", JSONArray().put(JSONObject().apply {
                                 put("type", "speech_metadata")
                                 put("style", if (languageCode.startsWith("bn")) {
-                                    "Warm, clear, natural Bengali pronunciation with a friendly female-presenting delivery."
+                                    "Warm, friendly, clear delivery with natural Bangla pronunciation."
                                 } else {
-                                    "Warm, clear, natural English pronunciation with a friendly female-presenting delivery."
+                                    "Warm, friendly, clear delivery with natural English pronunciation."
                                 })
                             }))
                         }))
