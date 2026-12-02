@@ -49,6 +49,13 @@ class GeminiVoiceController(
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() { onStatus("আপনার নির্দেশ প্রক্রিয়া করছি…") }
                 override fun onError(error: Int) {
+                    if (languageTag == "bn-BD" &&
+                        (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                         error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)) {
+                        onStatus("বাংলা শনাক্ত হয়নি—English voice command চেষ্টা করছি…")
+                        startListening("en-US")
+                        return
+                    }
                     onError(when (error) {
                         SpeechRecognizer.ERROR_AUDIO -> "মাইক্রোফোনে সমস্যা হয়েছে।"
                         SpeechRecognizer.ERROR_CLIENT -> "Speech recognizer বন্ধ হয়েছে। আবার চেষ্টা করুন।"
@@ -95,26 +102,40 @@ class GeminiVoiceController(
             return
         }
         try {
-            val pcm = withContext(Dispatchers.IO) {
+            val wavBytes = withContext(Dispatchers.IO) {
                 val request = JSONObject().apply {
-                    put("contents", JSONArray().put(JSONObject().put("parts",
-                        JSONArray().put(JSONObject().put("text", text)))))
-                    put("generationConfig", JSONObject().apply {
-                        put("responseModalities", JSONArray().put("AUDIO"))
-                        put("speechConfig", JSONObject().apply {
-                            put("languageCode", languageCode)
-                            put("voiceConfig", JSONObject().put("prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", voiceName)))
-                        })
+                    put("model", "gemini-3.8-flash-tts")
+                    put("input", JSONArray().put(JSONObject().apply {
+                        put("type", "user_input")
+                        put("content", JSONArray().put(JSONObject().apply {
+                            put("type", "text")
+                            put("text", text)
+                            put("annotations", JSONArray().put(JSONObject().apply {
+                                put("type", "speech_metadata")
+                                put("style", if (languageCode.startsWith("bn")) {
+                                    "Warm, clear, natural Bengali pronunciation with a friendly female-presenting delivery."
+                                } else {
+                                    "Warm, clear, natural English pronunciation with a friendly female-presenting delivery."
+                                })
+                            }))
+                        }))
+                    }))
+                    put("response_format", JSONObject().apply {
+                        put("type", "audio")
+                        put("mime_type", "audio/wav")
+                        put("sample_rate", 24000)
                     })
+                    put("generation_config", JSONObject().put("speech_config",
+                        JSONArray().put(JSONObject().put("voice", voiceName))))
                 }
-                val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=$apiKey")
+                val connection = (URL("https://generativelanguage.googleapis.com/v1beta/interactions")
                     .openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 20000
-                    readTimeout = 60000
+                    readTimeout = 90000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("x-goog-api-key", apiKey)
                 }
                 try {
                     connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
@@ -125,56 +146,110 @@ class GeminiVoiceController(
                         val message = try { JSONObject(body).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
                         throw IllegalStateException(message?.takeIf { it.isNotBlank() } ?: "Gemini TTS request failed (HTTP $code)")
                     }
-                    val parts = JSONObject(body).optJSONArray("candidates")
-                        ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-                        ?: throw IllegalStateException("Gemini TTS response-এ audio data নেই।")
+                    val root = JSONObject(body)
+                    val steps = root.optJSONArray("steps")
+                        ?: throw IllegalStateException("Gemini TTS response-এ audio steps নেই।")
                     var encoded: String? = null
-                    for (index in 0 until parts.length()) {
-                        val inline = parts.optJSONObject(index)?.optJSONObject("inlineData")
-                        if (inline != null) {
-                            encoded = inline.optString("data").takeIf { it.isNotBlank() }
-                            if (encoded != null) break
+                    for (stepIndex in 0 until steps.length()) {
+                        val content = steps.optJSONObject(stepIndex)?.optJSONArray("content") ?: continue
+                        for (partIndex in 0 until content.length()) {
+                            val part = content.optJSONObject(partIndex) ?: continue
+                            if (part.optString("type") == "audio") {
+                                encoded = part.optString("data").takeIf { it.isNotBlank() }
+                                if (encoded != null) break
+                            }
                         }
+                        if (encoded != null) break
                     }
-                    Base64.decode(encoded ?: throw IllegalStateException("Gemini TTS খালি audio পাঠিয়েছে।"), Base64.DEFAULT)
+                    Base64.decode(encoded ?: throw IllegalStateException("Gemini TTS কোনো audio data ফেরত দেয়নি।"), Base64.DEFAULT)
                 } finally {
                     connection.disconnect()
                 }
             }
-            playPcm(pcm)
+            playWav(wavBytes)
         } catch (error: Exception) {
             withContext(Dispatchers.Main) { onError("Gemini TTS: ${error.message ?: "অজানা সমস্যা"}") }
         }
     }
 
-    private suspend fun playPcm(pcm: ByteArray) = withContext(Dispatchers.IO) {
-        if (pcm.isEmpty()) throw IllegalStateException("Audio data খালি।")
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(24000)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
+    private suspend fun playWav(wav: ByteArray) = withContext(Dispatchers.IO) {
+        if (wav.size < 44 || String(wav, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+            String(wav, 8, 4, Charsets.US_ASCII) != "WAVE") {
+            throw IllegalStateException("Gemini TTS invalid WAV audio পাঠিয়েছে।")
+        }
+        fun readInt(offset: Int): Int =
+            (wav[offset].toInt() and 0xff) or
+            ((wav[offset + 1].toInt() and 0xff) shl 8) or
+            ((wav[offset + 2].toInt() and 0xff) shl 16) or
+            ((wav[offset + 3].toInt() and 0xff) shl 24)
+        fun readShort(offset: Int): Int =
+            (wav[offset].toInt() and 0xff) or ((wav[offset + 1].toInt() and 0xff) shl 8)
+
+        var offset = 12
+        var dataOffset = -1
+        var dataLength = 0
+        var sampleRate = 24000
+        var channels = 1
+        var bitsPerSample = 16
+        while (offset + 8 <= wav.size) {
+            val chunkId = String(wav, offset, 4, Charsets.US_ASCII)
+            val chunkSize = readInt(offset + 4).coerceAtLeast(0)
+            val payload = offset + 8
+            if (payload + chunkSize > wav.size) break
+            when (chunkId) {
+                "fmt " -> if (chunkSize >= 16) {
+                    channels = readShort(payload + 2)
+                    sampleRate = readInt(payload + 4)
+                    bitsPerSample = readShort(payload + 14)
+                }
+                "data" -> {
+                    dataOffset = payload
+                    dataLength = chunkSize
+                    break
+                }
+            }
+            offset = payload + chunkSize + (chunkSize % 2)
+        }
+        if (dataOffset < 0 || dataLength <= 0) throw IllegalStateException("WAV-এ audio data chunk নেই।")
+        if (bitsPerSample != 16 || channels !in 1..2 || sampleRate !in 8000..48000) {
+            throw IllegalStateException("অসমর্থিত TTS audio format: ${sampleRate}Hz, ${channels} channel, ${bitsPerSample}-bit")
+        }
+        val channelMask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+        val minBuffer = AudioTrack.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
         val track = AudioTrack.Builder()
-            .setAudioAttributes(attributes)
-            .setAudioFormat(format)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(pcm.size)
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build())
+            .setAudioFormat(AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(channelMask)
+                .build())
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(maxOf(minBuffer, 8192))
             .build()
         audioTrack = track
         try {
-            val written = track.write(pcm, 0, pcm.size)
-            if (written <= 0) throw IllegalStateException("Audio playback buffer তৈরি হয়নি।")
             track.play()
-            val expectedFrames = written / 2
-            while (track.playbackHeadPosition < expectedFrames && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            var writtenTotal = 0
+            while (writtenTotal < dataLength) {
+                val count = minOf(8192, dataLength - writtenTotal)
+                val written = track.write(wav, dataOffset + writtenTotal, count)
+                if (written < 0) throw IllegalStateException("Audio playback write failed: $written")
+                if (written == 0) {
+                    delay(10)
+                } else {
+                    writtenTotal += written
+                }
+            }
+            val expectedFrames = dataLength / (channels * 2)
+            while (track.playbackHeadPosition.toLong() < expectedFrames.toLong() &&
+                track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                 delay(30)
             }
         } finally {
-            track.stop()
+            try { track.stop() } catch (_: Exception) { }
             track.release()
             audioTrack = null
         }
