@@ -8,34 +8,64 @@ on:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
     steps:
-    - uses: actions/checkout@v4
-    - name: set up JDK 21
-      uses: actions/setup-java@v4
-      with:
-        java-version: '21'
-        distribution: 'temurin'
-        cache: gradle
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          fetch-depth: 0
 
-    - name: Install Android SDK platform 37
-      run: |
-        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-        yes | "$SDKMANAGER" --licenses > /dev/null || true
-        for pkg in "platforms;android-37.0" "platforms;android-37"; do
-          "$SDKMANAGER" "$pkg" && break
-        done
-        if [ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ] && [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]; then
-          ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
-        fi
-        test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
 
-    - name: Create required Gradle project directories
-      run: mkdir -p composite-builds/build-logic/desugaring-core
+      - name: Install Android SDK platform 37
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          for pkg in "platforms;android-37.0" "platforms;android-37"; do
+            "$SDKMANAGER" "$pkg" && break
+          done
+          if [ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ] && [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
 
-    - name: Grant execute permission for gradlew
-      run: chmod +x gradlew
-    - name: Build with Gradle
-      run: ./gradlew build
+      - name: Create required Gradle project directories
+        run: mkdir -p composite-builds/build-logic/desugaring-core
+
+      - name: Prepare no-sign Gradle init script
+        run: |
+          cat > "$HOME/no-sign.init.gradle" <<'EOF'
+          gradle.projectsEvaluated {
+              rootProject.allprojects { p ->
+                  def signing = p.extensions.findByName("signing")
+                  if (signing != null) signing.required = false
+              }
+          }
+          EOF
+
+      - name: Build and publish sora-editor to Maven Local
+        run: |
+          git clone --depth 1 https://github.com/nullij/sora-editor.git "$HOME/sora-editor"
+          cd "$HOME/sora-editor"
+          VERSIONS_FILE=build-logic/convention/src/main/kotlin/Versions.kt
+          sed -i 's/private const val version = "0.24.6"/private const val version = "0.24.7-acs"/' "$VERSIONS_FILE"
+          sed -i 's/const val versionCode = 95/const val versionCode = 96/' "$VERSIONS_FILE"
+          grep -nE 'const val (version|versionCode) =' "$VERSIONS_FILE"
+          chmod +x ./gradlew
+          ./gradlew :editor:publishToMavenLocal -I "$HOME/no-sign.init.gradle"
+
+      - name: Use locally published sora-editor snapshot
+        run: |
+          sed -i 's/^editor = "0.24.7-acs"/editor = "0.24.7-acs-SNAPSHOT"/' gradle/libs.versions.toml
+          grep -n '^editor = ' gradle/libs.versions.toml
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build with Gradle
+        run: ./gradlew build
