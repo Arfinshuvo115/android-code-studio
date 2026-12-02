@@ -40,6 +40,7 @@ import com.tom.rv2ide.adapters.FileModificationAdapter
 import com.tom.rv2ide.artificial.agents.AIAgentManager
 import com.tom.rv2ide.artificial.voice.GeminiVoiceController
 import com.tom.rv2ide.artificial.voice.VoiceCommandRouter
+import com.tom.rv2ide.artificial.voice.VoiceAgentOrchestrator
 import com.tom.rv2ide.managers.CodeCompletionManager
 import com.tom.rv2ide.handlers.AIRequestHandler
 import com.tom.rv2ide.utils.ProjectHelper.getProjectRoot
@@ -180,10 +181,17 @@ class ChatFragment : Fragment() {
             onTranscript = { transcript ->
                 val routed = VoiceCommandRouter.route(transcript)
                 promptInput.setText(transcript)
-                speakNextResponse = true
-                statusText.text = "Assigned to ${routed.specialist}"
                 codeCompletionManager.clearSuggestion()
-                aiRequestHandler.execute(routed.prompt)
+                if (routed.requiresTeamWorkflow) {
+                    speakNextResponse = false
+                    lifecycleScope.launch {
+                        executeVoiceAgentTeam(transcript, routed.specialist)
+                    }
+                } else {
+                    speakNextResponse = true
+                    statusText.text = "Assigned to ${routed.specialist}"
+                    aiRequestHandler.execute(routed.prompt)
+                }
             },
             onStatus = { message -> statusText.text = message },
             onError = { message ->
@@ -250,6 +258,43 @@ class ChatFragment : Fragment() {
     
     private fun startVoiceCapture() {
         voiceController?.startListening("bn-BD")
+    }
+
+    private suspend fun executeVoiceAgentTeam(command: String, specialist: String) {
+        progressIndicator.visibility = View.VISIBLE
+        executeBtn.isEnabled = false
+        try {
+            val team = VoiceAgentOrchestrator(
+                aiAgent = aiAgent,
+                reportProgress = { message -> statusText.text = message },
+                reportFileModifying = { _, fileName ->
+                    lifecycleScope.launch {
+                        if (fileModificationList.visibility == View.GONE) {
+                            fileModificationList.visibility = View.VISIBLE
+                        }
+                        fileModificationAdapter.addItem(fileName)
+                    }
+                },
+                reportFileModified = { filePath, fileName, success ->
+                    lifecycleScope.launch {
+                        fileModificationAdapter.updateItemStatus(fileName, success)
+                        if (success && getCurrentFile()?.name == fileName) {
+                            refreshCurrentEditor()
+                        }
+                    }
+                }
+            )
+            val response = team.execute(command, specialist)
+            statusText.text = "Agent team finished. Reviewer report received; build and device tests are still required."
+            lifecycleScope.launch { voiceController?.speak(response.take(1200)) }
+        } catch (error: Exception) {
+            val message = error.message ?: "Agent team failed."
+            statusText.text = "Agent team error: $message"
+            lifecycleScope.launch { voiceController?.speak("কাজটি সম্পন্ন হয়নি। $message".take(500)) }
+        } finally {
+            progressIndicator.visibility = View.GONE
+            executeBtn.isEnabled = true
+        }
     }
 
     private fun registerPreferenceListener() {
