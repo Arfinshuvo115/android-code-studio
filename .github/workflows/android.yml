@@ -24,7 +24,12 @@ jobs:
       run: |
         SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         yes | "$SDKMANAGER" --licenses > /dev/null || true
-        "$SDKMANAGER" "platforms;android-37"
+        for pkg in "platforms;android-37.0" "platforms;android-37"; do
+          "$SDKMANAGER" "$pkg" && break
+        done
+        if [ ! -f "$ANDROID_HOME/platforms/android-37/android.jar" ] && [ -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]; then
+          ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+        fi
         test -f "$ANDROID_HOME/platforms/android-37/android.jar"
 
     - name: Create required Gradle project directories
