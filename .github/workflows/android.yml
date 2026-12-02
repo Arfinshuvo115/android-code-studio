@@ -20,6 +20,13 @@ jobs:
         distribution: 'temurin'
         cache: gradle
 
+    - name: Install Android SDK platform 37
+      run: |
+        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$SDKMANAGER" --licenses > /dev/null || true
+        "$SDKMANAGER" "platforms;android-37"
+        test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+
     - name: Create required Gradle project directories
       run: mkdir -p composite-builds/build-logic/desugaring-core
 
