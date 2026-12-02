@@ -28,7 +28,8 @@ class AIRequestHandler(
     private val onFileOpen: (String) -> Unit,
     private val onTypeText: (String, Long) -> Unit,
     private val getCurrentFile: () -> File?,
-    private val refreshEditor: () -> Unit
+    private val refreshEditor: () -> Unit,
+    private val onAssistantResponse: (String) -> Unit = {}
 ) {
     
     private var executionJob: Job? = null
@@ -122,6 +123,7 @@ class AIRequestHandler(
         modifications: List<AIAgentManager.ModificationResult>,
         summary: AIAgentManager.ModificationSummary
     ) {
+        onAssistantResponse(response.take(1200))
         progressIndicator.visibility = View.GONE
         statusText.text = "✅ Operation completed"
         summaryText.text = buildSummaryText(summary)
@@ -139,6 +141,7 @@ class AIRequestHandler(
     }
 
     private fun handleTextResponse(response: String) {
+        onAssistantResponse(response.take(1200))
         progressIndicator.visibility = View.GONE
         executeBtn.isEnabled = true
         statusText.text = response
