@@ -111,7 +111,19 @@ class Agents(ctx: Context) {
   )
   
   private val gemini_models = arrayOf(
+    // Gemini 4 family
+    "gemini-4-hydrogen",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+
+    // Gemini 3 family
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3-pro-preview",
+
+    // Previous Gemini models (kept for compatible existing projects)
     "gemini-2.5-pro",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
