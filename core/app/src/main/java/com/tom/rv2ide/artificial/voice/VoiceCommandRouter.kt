@@ -6,7 +6,8 @@ package com.tom.rv2ide.artificial.voice
 
 data class RoutedVoiceCommand(
     val specialist: String,
-    val prompt: String
+    val prompt: String,
+    val requiresTeamWorkflow: Boolean
 )
 
 object VoiceCommandRouter {
@@ -23,6 +24,11 @@ object VoiceCommandRouter {
                 "Architecture Agent"
             else -> "Android Coding Agent"
         }
+        val requiresTeamWorkflow = listOf(
+            "build", "create", "implement", "refactor", "fix", "debug", "apk",
+            "তৈরি", "যোগ কর", "ফিচার", "সংশোধন", "ঠিক কর", "বিল্ড", "এপিকে"
+        ).any(value::contains)
+
         val prompt = """
 You are acting as the $specialist within a coordinated Android development team.
 Handle this task as the assigned specialist. Inspect the actual project context, preserve
@@ -32,6 +38,6 @@ Do not claim a build or test passed unless it was actually executed and verified
 USER VOICE COMMAND:
 $command
         """.trimIndent()
-        return RoutedVoiceCommand(specialist, prompt)
+        return RoutedVoiceCommand(specialist, prompt, requiresTeamWorkflow)
     }
 }
