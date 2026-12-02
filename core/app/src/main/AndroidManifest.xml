@@ -4,6 +4,12 @@
   android:installLocation="internalOnly"
   tools:ignore="Instantiatable">
 
+  <queries>
+    <intent>
+      <action android:name="android.speech.RecognitionService" />
+    </intent>
+  </queries>
+
   <permission
     android:description="@string/permdesc_bind_logger_service"
     android:label="@string/permlab_bind_logger_service"
