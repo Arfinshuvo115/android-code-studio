@@ -19,6 +19,8 @@ package com.tom.rv2ide.artificial.permissions
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.File
+import java.io.IOException
 
 /*
  * @author Mohammed-baqer-null @ https://github.com/Mohammed-baqer-null
@@ -140,8 +142,15 @@ class AIPermissionManager(private val context: Context) {
         val allowedDirs = getAllowedDirectories()
         if (allowedDirs.isEmpty()) return false
         
-        return allowedDirs.any { allowedDir ->
-            filePath.startsWith(allowedDir)
+        return try {
+            val targetPath = File(filePath).canonicalPath
+            allowedDirs.any { allowedDir ->
+                val canonicalAllowedDir = File(allowedDir).canonicalPath
+                targetPath == canonicalAllowedDir ||
+                    targetPath.startsWith(canonicalAllowedDir + File.separator)
+            }
+        } catch (e: IOException) {
+            false
         }
     }
 
